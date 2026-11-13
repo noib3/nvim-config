@@ -167,9 +167,10 @@ end
 --- to the top. Neovim keeps the virtual lines above a window's first line
 --- hidden until its 'topfill' reveals them.
 ---@param win integer
-local show_top_deleted = function(win)
-  local state = buffers[vim.api.nvim_win_get_buf(win)]
-  local count = state and state.top_deleted or 0
+---@param hunks nvim_hunks.Hunk[] The hunks drawn on the window's buffer.
+local show_top_deleted = function(win, hunks)
+  local line_count = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
+  local count = top_deleted(hunks, line_count)
   if count == 0 then return end
   vim.api.nvim_win_call(win, function()
     local view = vim.fn.winsaveview()
@@ -205,7 +206,7 @@ local draw = function(bufnr, win)
   state.top_deleted = top_deleted(state.hunks, #lines)
   if state.top_deleted ~= previous then
     for _, shown in ipairs(vim.fn.win_findbuf(bufnr)) do
-      show_top_deleted(shown)
+      show_top_deleted(shown, state.hunks)
     end
   end
 end
@@ -1496,6 +1497,12 @@ M.render_file = function(bufnr, file, win)
   render.render(bufnr, file.hunks, file.base_lines, file.lines, syntax, win)
 end
 
+--- Shows the deleted lines drawn above a buffer's first line in a window
+--- scrolled to the top.
+---@param win integer
+---@param hunks nvim_hunks.Hunk[] The hunks drawn on the window's buffer.
+M.show_top_deleted = show_top_deleted
+
 --- Reloads the buffers of files changed on disk, and refreshes the lists of
 --- changed files. Meant to be called after files are edited outside of
 --- Neovim, e.g. by a coding agent.
@@ -1829,7 +1836,7 @@ M.setup = function(opts)
           redraw(vim.api.nvim_win_get_buf(win), win)
         end
         if previous and previous.topline ~= 1 and view.topline == 1 then
-          show_top_deleted(win)
+          show_top_deleted(win, M.hunks(vim.api.nvim_win_get_buf(win)) or {})
         end
       end
     end,

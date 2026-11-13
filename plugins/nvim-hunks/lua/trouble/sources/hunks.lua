@@ -866,6 +866,8 @@ M.preview = function(item, ctx)
   )
   ---@type nvim_hunks.File?
   local file = item.item.file
+  ---@type nvim_hunks.Hunk[]
+  local drawn
   if file and file.status ~= "removed" and not hunks.is_shown(ctx.buf) then
     -- The preview of a file that isn't loaded is a scratch buffer, whose lines
     -- trouble splits from the file's text with an extra empty line after the
@@ -874,10 +876,12 @@ M.preview = function(item, ctx)
       vim.api.nvim_buf_set_lines(ctx.buf, 0, -1, false, file.lines)
     end
     hunks.render_file(ctx.buf, file, ctx.win)
+    drawn = file.hunks
   else
     -- trouble shows the buffer without the autocommands redrawing it for
     -- the preview's window.
     hunks.redraw(ctx.buf, ctx.win)
+    drawn = hunks.hunks(ctx.buf) or {}
     vim.api.nvim_create_autocmd("WinClosed", {
       pattern = tostring(ctx.win),
       once = true,
@@ -887,6 +891,15 @@ M.preview = function(item, ctx)
       end),
     })
   end
+
+  -- The deleted lines are revealed on the next tick because trouble centers
+  -- the cursor line after this hook. Centering it on the first line scrolls
+  -- them out of view.
+  vim.schedule(function()
+    local is_shown = vim.api.nvim_win_is_valid(ctx.win)
+      and vim.api.nvim_win_get_buf(ctx.win) == ctx.buf
+    if is_shown then hunks.show_top_deleted(ctx.win, drawn) end
+  end)
 end
 
 --- Returns the changes of rows of a list of hunks: the whole files of file
