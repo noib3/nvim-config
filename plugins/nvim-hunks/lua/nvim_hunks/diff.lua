@@ -158,7 +158,12 @@ local add_range = function(ranges, lines, range)
         or 0
       local end_col = line == range.end_line and byte_col(text, range.end_col)
         or #text
-      if end_col > start_col then
+      -- A change that only moves a line break, like reflowing a comment,
+      -- carries the next line's indentation and comment leader with it. Those
+      -- are left unmarked, otherwise every reflowed line would mark its `--`.
+      local is_leader = line > range.start_line
+        and text:sub(1, end_col):match("^[%s%p]*$") ~= nil
+      if end_col > start_col and not is_leader then
         ranges[#ranges + 1] =
           { line = line, start_col = start_col, end_col = end_col }
       end
