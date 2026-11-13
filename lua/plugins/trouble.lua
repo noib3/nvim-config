@@ -65,6 +65,26 @@ Preview.open = function(view, item, opts)
   return open_preview(view, item, opts)
 end
 
+-- Closing a focused list goes back to the window it was opened from, like
+-- nvim-jj's log. trouble would move the cursor to its main window first, which
+-- is a file's window even when the list was opened from another split.
+local View = require("trouble.view")
+local close_view = View.close
+---@diagnostic disable-next-line: duplicate-set-field
+function View:close()
+  local list_win = self.win.win
+  local previous = list_win == vim.api.nvim_get_current_win()
+    and vim.fn.win_getid(vim.fn.winnr("#"))
+  close_view(self)
+  if
+    previous
+    and previous ~= list_win
+    and vim.api.nvim_win_is_valid(previous)
+  then
+    vim.api.nvim_set_current_win(previous)
+  end
+end
+
 -- Without a main window, trouble jumps to an item in the list's own window and
 -- opens the list again in a new one. The old window keeps the list's variable,
 -- which makes trouble and the list's plugins take it for a list.
