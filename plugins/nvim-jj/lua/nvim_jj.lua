@@ -2266,9 +2266,17 @@ M.toggle = function(path)
     vim.api.nvim_tabpage_list_wins(0)
   )
   if #open > 0 then
+    -- The cursor goes back to the window the log was opened from. Neovim
+    -- would move it to the window taking the log's space, which skips windows
+    -- with a fixed height like trouble's lists.
+    local previous = vim.list_contains(open, vim.api.nvim_get_current_win())
+      and vim.fn.win_getid(vim.fn.winnr("#"))
     for _, win in ipairs(open) do
       local ok, err = pcall(vim.api.nvim_win_close, win, false)
       if not ok then notify(tostring(err)) end
+    end
+    if previous and vim.api.nvim_win_is_valid(previous) then
+      vim.api.nvim_set_current_win(previous)
     end
     return
   end

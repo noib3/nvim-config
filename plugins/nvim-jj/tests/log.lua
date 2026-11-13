@@ -45,6 +45,25 @@ test("the log shows each change's subject as its text", function()
   h.eq(vim.bo[bufnr].modified, false)
 end)
 
+test("closing the log goes back to the window it was opened from", function()
+  local root = h.repo({ "one" })
+  vim.cmd("silent only")
+  vim.cmd.enew()
+  vim.wo.winfixheight = false
+  -- A split with a fixed height, like a trouble list, doesn't take the space
+  -- of the log once it's closed.
+  local list =
+    vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, {
+      split = "below",
+      height = 5,
+    })
+  vim.wo[list].winfixheight = true
+  nvim_jj.toggle(root)
+  nvim_jj.toggle(root)
+  h.eq(vim.api.nvim_get_current_win(), list)
+  vim.api.nvim_win_close(list, true)
+end)
+
 test("saving describes the changes whose subjects were edited", function()
   local root = h.repo({ "one\n\nbody", "two" })
   local bufnr = h.open(root)
