@@ -12,29 +12,6 @@ let
     inherit lib pkgs;
   };
 
-  dependencyMetadata = lib.pipe "${inputs.neovim-src}/cmake.deps/deps.txt" [
-    builtins.readFile
-    (lib.splitString "\n")
-    (map (
-      builtins.match "([A-Z0-9_]+)_(URL|SHA256)[[:space:]]+([^[:space:]]+)[[:space:]]*"
-    ))
-    (lib.remove null)
-    (lib.flip builtins.foldl' { } (
-      acc: matches:
-      let
-        name = lib.toLower (builtins.elemAt matches 0);
-        key = lib.toLower (builtins.elemAt matches 1);
-        value = builtins.elemAt matches 2;
-      in
-      acc
-      // {
-        ${name} = acc.${name} or { } // {
-          ${key} = value;
-        };
-      }
-    ))
-  ];
-
   treeSitterSource =
     pkgs.runCommand "tree-sitter-source" { src = neovim-dependencies.treesitter; }
       ''
@@ -53,20 +30,14 @@ let
         };
       });
 
-  ghosttyMetadata =
-    let
-      matches = builtins.match "https://github.com/([^/]+)/([^/]+)/archive/([0-9a-f]+)\\.tar\\.gz" dependencyMetadata.ghostty.url;
-    in
-    {
-      owner = builtins.elemAt matches 0;
-      repo = builtins.elemAt matches 1;
-      rev = builtins.elemAt matches 2;
-    };
-
-  ghosttySrc = builtins.fetchGit {
-    url = "https://github.com/${ghosttyMetadata.owner}/${ghosttyMetadata.repo}";
-    rev = ghosttyMetadata.rev;
-  };
+  # The `mkdir` can go once Neovim pins a libghostty-vt release that includes
+  # https://github.com/ghostty-org/ghostty/pull/15616.
+  ghosttySource =
+    pkgs.runCommand "ghostty-source" { src = neovim-dependencies.ghostty; }
+      ''
+        mkdir -p "$out/vendor"
+        tar --extract --gzip --file "$src" --strip-components=1 --directory "$out"
+      '';
 
   # The packages of nixpkgs with Zig 0.17, which nixpkgs doesn't have. The
   # upstream binaries get the setup hook of nixpkgs' Zig.
@@ -82,8 +53,7 @@ let
   });
 
   ghostty-vt =
-    (ghosttyScope.callPackage "${ghosttySrc}/nix/libghostty-vt.nix" {
-      revision = ghosttyMetadata.rev;
+    (ghosttyScope.callPackage "${ghosttySource}/nix/libghostty-vt.nix" {
       optimize = "ReleaseFast";
     }).overrideAttrs
       (oa: {
