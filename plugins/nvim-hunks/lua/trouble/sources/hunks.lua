@@ -610,6 +610,7 @@ end
 ---@class nvim_hunks.trouble.Listing
 ---@field items trouble.Item[]
 ---@field new_files table<trouble.Item, true> The rows of the files new to the list.
+---@field cursors? nvim_hunks.trouble.Cursor[] The rows under the open lists' cursors before the listing.
 
 --- The rows the lists of hunks show while the next listing runs.
 ---@type trouble.Item[]
@@ -674,8 +675,88 @@ local listing_of = function(files)
   return { items = items, new_files = new_files }
 end
 
+--- Returns the key of a file's or hunk's row, which stays the same across
+--- listings. A hunk is keyed by its first line in the parent revision, which
+--- lines added above it in the working copy don't shift.
+---@param item trouble.Item
+---@return string
+local row_key = function(item)
+  ---@type nvim_hunks.trouble.Entry
+  local entry = item.item
+  if not entry.hunk then return item.filename end
+  return ("%s:%d"):format(item.filename, entry.hunk.old_start)
+end
+
+---@class nvim_hunks.trouble.Cursor
+---@field view trouble.View
+---@field key? string The key of the row under the cursor.
+---@field col integer
+--- The key of the row the Visual selection starts at, if the list is in
+--- Visual mode.
+---@field start_key? string
+---@field visual_mode? string
+
+--- Returns the rows under the cursors of the open lists of hunks.
+---@return nvim_hunks.trouble.Cursor[]
+local cursors_of_lists = function()
+  local cursors = {}
+  local mode = vim.api.nvim_get_mode().mode:sub(1, 1)
+  local is_visual = mode == "v" or mode == "V" or mode == "\22"
+  for _, open in ipairs(require("trouble.view").get({ mode = "hunks" })) do
+    local view = open.view
+    local win = list_win(view)
+    if win then
+      local rows = rows_of(view)
+      ---@param row integer
+      ---@return string?
+      local key_at = function(row)
+        local item = rows[row] and rows[row].item
+        return item and row_key(item)
+      end
+      local cursor = vim.api.nvim_win_get_cursor(win)
+      ---@type nvim_hunks.trouble.Cursor
+      local saved = { view = view, key = key_at(cursor[1]), col = cursor[2] }
+      if is_visual and win == vim.api.nvim_get_current_win() then
+        saved.start_key = key_at(vim.fn.line("v"))
+        saved.visual_mode = mode
+      end
+      cursors[#cursors + 1] = saved
+    end
+  end
+  return cursors
+end
+
+--- Moves the cursor of a list of hunks back to the row it was on, and its
+--- Visual selection back to the rows it covered.
+---@param saved nvim_hunks.trouble.Cursor
+local restore_cursor = function(saved)
+  local win = list_win(saved.view)
+  if not win or not saved.key then return end
+  ---@type table<string, integer>
+  local rows = {}
+  for row, location in ipairs(rows_of(saved.view)) do
+    local item = location.item
+    if item and not rows[row_key(item)] then rows[row_key(item)] = row end
+  end
+  local row = rows[saved.key]
+  if not row then return end
+
+  local start = saved.start_key and rows[saved.start_key]
+  local mode = vim.api.nvim_get_mode().mode:sub(1, 1)
+  local is_selecting = start
+    and win == vim.api.nvim_get_current_win()
+    and mode == saved.visual_mode
+  if is_selecting then
+    vim.cmd("normal! \27")
+    vim.api.nvim_win_set_cursor(win, { start, 0 })
+    vim.cmd("normal! " .. mode)
+  end
+  vim.api.nvim_win_set_cursor(win, { row, saved.col })
+end
+
 --- Gives a listing to trouble, then places the cursor of a list that's
---- opening and collapses the rows of new files.
+--- opening, or puts the cursors of the open lists back on their rows, and
+--- collapses the rows of new files.
 ---@param listing nvim_hunks.trouble.Listing
 ---@param cb fun(items: trouble.Item[])
 local show = function(listing, cb)
@@ -699,7 +780,13 @@ local show = function(listing, cb)
   when_shown(batch, opened ~= nil, function(view)
     local win = list_win(view)
     if win then draw_recap(win) end
-    if not opened then return collapse_files(view, listing.new_files, false) end
+    if not opened then
+      collapse_files(view, listing.new_files, false)
+      for _, saved in ipairs(listing.cursors or {}) do
+        if saved.view == view then restore_cursor(saved) end
+      end
+      return
+    end
     -- Only placing the cursor moves it to another item.
     without_preview(view, function()
       collapse_files(view, listing.new_files, true, target and target.item.file)
@@ -764,6 +851,11 @@ local list = function()
       elseif opening_cb then
         show(listing, opening_cb)
       else
+        -- trouble keeps a list's cursor and Visual selection on the same row
+        -- numbers, which hold other files and hunks once rows are added
+        -- above. The rows are saved here because trouble asks for the listing
+        -- from the main window, where the list's Visual mode doesn't show.
+        listing.cursors = cursors_of_lists()
         ready = listing
         vim.api.nvim_exec_autocmds("User", { pattern = listed_event })
       end
