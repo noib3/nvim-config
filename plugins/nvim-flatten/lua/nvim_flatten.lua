@@ -7,7 +7,6 @@ local plugin_root =
   vim.fs.dirname(vim.fs.dirname(assert(debug.getinfo(1, "S")).source:sub(2)))
 local bin_dir = plugin_root .. "/bin"
 
-local buffers_owned_by_flatten = {}
 local transform_filepaths = function(filepaths) return filepaths end
 
 local prepend_path = function(dir)
@@ -51,23 +50,6 @@ local emit_for_buffer = function(buf, pattern)
       })
     end
   )
-end
-
---- @param filepath string
---- @return integer, boolean
-local get_or_add_buffer = function(filepath)
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if
-      vim.api.nvim_buf_is_valid(bufnr)
-      and vim.api.nvim_buf_get_name(bufnr) == filepath
-    then
-      return bufnr, buffers_owned_by_flatten[bufnr] == true
-    end
-  end
-
-  local bufnr = vim.fn.bufadd(filepath)
-  buffers_owned_by_flatten[bufnr] = true
-  return bufnr, true
 end
 
 --- @param buf integer
@@ -121,14 +103,12 @@ local handle_launch = function(ev)
   local orig_buflisted = vim.bo[orig_buf].buflisted
   ---@type integer?
   local file_buf
-  local file_buf_owned = false
+  local is_scratch = #filepaths == 0
 
-  if #filepaths == 0 then
+  if is_scratch then
     emit_for_buffer(orig_buf, will_swallow_event)
     vim.cmd.enew()
     file_buf = vim.api.nvim_get_current_buf()
-    file_buf_owned = true
-    buffers_owned_by_flatten[file_buf] = true
 
     local launch_cwd = normalize(data.cwd)
     local launch_cwd_stat = launch_cwd and vim.uv.fs_stat(launch_cwd)
@@ -137,12 +117,9 @@ local handle_launch = function(ev)
     end
   else
     for _, filepath in ipairs(filepaths) do
-      local buf, owned = get_or_add_buffer(filepath)
+      local buf = vim.fn.bufadd(filepath)
       prepare_buffer(buf, filepath)
-      if not file_buf then
-        file_buf = buf
-        file_buf_owned = owned
-      end
+      file_buf = file_buf or buf
     end
     ---@cast file_buf integer
 
@@ -185,7 +162,7 @@ local handle_launch = function(ev)
     }
   )
 
-  vim.api.nvim_create_autocmd("BufDelete", {
+  vim.api.nvim_create_autocmd("BufUnload", {
     buffer = file_buf,
     once = true,
     callback = function()
@@ -209,13 +186,13 @@ local handle_launch = function(ev)
           end
         end
 
-        if file_buf_owned and vim.api.nvim_buf_is_valid(file_buf) then
+        if is_scratch and vim.api.nvim_buf_is_valid(file_buf) then
           local ok, err = pcall(vim.api.nvim_buf_delete, file_buf, {
             force = true,
           })
           if not ok then
             vim.notify(
-              ("nvim-flatten: failed to wipe owned buffer: %s"):format(err),
+              ("nvim-flatten: failed to wipe scratch buffer: %s"):format(err),
               vim.log.levels.ERROR
             )
           end
@@ -245,15 +222,6 @@ local handle_launch = function(ev)
 
   run_post_commands(file_buf, commands)
 end
-
-local group = vim.api.nvim_create_augroup("nvim-session-flatten", {
-  clear = true,
-})
-
-vim.api.nvim_create_autocmd("BufWipeout", {
-  group = group,
-  callback = function(ev) buffers_owned_by_flatten[ev.buf] = nil end,
-})
 
 ---@param data table
 M.launch = function(data)
