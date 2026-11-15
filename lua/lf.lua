@@ -43,6 +43,7 @@ end
 local open_lf = function()
   local origin = vim.api.nvim_get_current_win()
   local name = vim.api.nvim_buf_get_name(0)
+  local cwd = vim.fn.getcwd()
   local selection_path = vim.fn.tempname()
 
   local buf = vim.api.nvim_create_buf(false, true)
@@ -72,6 +73,7 @@ local open_lf = function()
   if vim.uv.fs_stat(name) then cmd[#cmd + 1] = name end
   vim.fn.jobstart(cmd, {
     term = true,
+    cwd = cwd,
     on_exit = function()
       if vim.api.nvim_win_is_valid(win) then
         vim.api.nvim_win_close(win, true)
