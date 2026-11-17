@@ -74,11 +74,7 @@ local fetch_occurrences = function(win, on_done)
 end
 
 --- Renames the symbol under the cursor to the name typed in a float on a
---- virtual line below it. The float starts out with the old name, in Insert
---- mode at its end. Writing the float's buffer renames the symbol, while
---- `<Esc>` in Normal or Insert mode or closing the float cancels. The
---- symbol's occurrences in the visible windows are highlighted, and replaced
---- with the edited name.
+--- virtual line below it.
 M.rename = function()
   local win = vim.api.nvim_get_current_win()
   local bufnr = vim.api.nvim_win_get_buf(win)
@@ -221,15 +217,18 @@ M.rename = function()
     buffer = float_buf,
     callback = draw_preview,
   })
+
+  local confirm = function()
+    local name = new_name()
+    vim.bo[float_buf].modified = false
+    close(function()
+      if name ~= "" and name ~= old_name then vim.lsp.buf.rename(name) end
+    end)
+  end
+
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = float_buf,
-    callback = function()
-      local name = new_name()
-      vim.bo[float_buf].modified = false
-      close(function()
-        if name ~= "" and name ~= old_name then vim.lsp.buf.rename(name) end
-      end)
-    end,
+    callback = confirm,
   })
   vim.api.nvim_create_autocmd({ "WinLeave", "BufWipeout" }, {
     buffer = float_buf,
@@ -240,7 +239,8 @@ M.rename = function()
     once = true,
     callback = function() close() end,
   })
-  vim.keymap.set({ "n", "i" }, "<Esc>", close, { buffer = float_buf })
+  vim.keymap.set("i", "<CR>", confirm, { buffer = float_buf })
+  vim.keymap.set("n", "<Esc>", close, { buffer = float_buf })
 
   vim.cmd.startinsert({ bang = true })
 end
