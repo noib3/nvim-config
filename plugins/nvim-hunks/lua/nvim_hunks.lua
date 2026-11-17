@@ -1485,21 +1485,32 @@ M.step = function(direction, keys)
   if count > 1 or not M.hunks(bufnr) then return run() end
 
   local view = vim.fn.winsaveview()
-  run()
-  -- The motion can move past the next line when `scrolloff` can't be honored
-  -- around tall deleted lines, so only whether it left the line counts.
-  local line = vim.api.nvim_win_get_cursor(win)[1]
-  if (line - view.lnum) * direction <= 0 then return end
+  -- On the buffer's first or last line, the motion can't move, but the
+  -- deleted lines past that line can still be stepped into.
+  local at_edge = direction > 0
+      and view.lnum == vim.api.nvim_buf_line_count(bufnr)
+    or direction < 0 and view.lnum == 1
+  if not at_edge then
+    run()
+    -- The motion can move past the next line when `scrolloff` can't be
+    -- honored around tall deleted lines, so only whether it left the line
+    -- counts.
+    local line = vim.api.nvim_win_get_cursor(win)[1]
+    if (line - view.lnum) * direction <= 0 then return end
+  end
 
   local after = direction > 0 and view.lnum or view.lnum - 1
   local hunk = hunk_deleted_after(bufnr, after)
-  if not hunk then return end
+  if not hunk then
+    if at_edge then run() end
+    return
+  end
 
   if direction < 0 then vim.fn.winrestview(view) end
   float.reveal(win, hunk, #buffer_lines(bufnr), direction > 0)
   local float_win = open_float(win, bufnr, hunk)
   if not float_win then
-    if direction < 0 then run() end
+    if direction < 0 or at_edge then run() end
     return
   end
 

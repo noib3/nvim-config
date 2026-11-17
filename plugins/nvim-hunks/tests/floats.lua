@@ -68,3 +68,54 @@ test(
     h.eq(hunks.hunks(buf), nil, "the file's diff is hidden")
   end
 )
+
+local edges = h.repo(
+  { ["f.txt"] = text({ "1", "2", "3", "4" }) },
+  -- The first and last lines are deleted.
+  { ["f.txt"] = text({ "2", "3" }) }
+)
+
+--- Closes the floats, opens the file whose first and last lines are deleted
+--- with its diff shown, and moves the cursor to the given line.
+---@param line integer
+local open_edges = function(line)
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_get_config(win).relative ~= "" then
+      vim.api.nvim_win_close(win, true)
+    end
+  end
+  vim.cmd.edit(vim.fs.joinpath(edges, "f.txt"))
+  local buf = vim.api.nvim_get_current_buf()
+  if not hunks.hunks(buf) then hunks.toggle() end
+  h.wait(
+    function() return #(hunks.hunks(buf) or {}) == 2 end,
+    "the diff is shown"
+  )
+  vim.api.nvim_win_set_cursor(0, { line, 0 })
+end
+
+test(
+  "stepping down from the last line enters the deleted lines after it",
+  function()
+    open_edges(2)
+    hunks.step(1, "j")
+    h.eq(
+      vim.api.nvim_buf_get_lines(0, 0, -1, false),
+      { "4" },
+      "the cursor is in the float"
+    )
+  end
+)
+
+test(
+  "stepping up from the first line enters the deleted lines before it",
+  function()
+    open_edges(1)
+    hunks.step(-1, "k")
+    h.eq(
+      vim.api.nvim_buf_get_lines(0, 0, -1, false),
+      { "1" },
+      "the cursor is in the float"
+    )
+  end
+)
