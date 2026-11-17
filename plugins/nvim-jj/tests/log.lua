@@ -494,6 +494,34 @@ test(
   end
 )
 
+test("putting a register keeps each change on its own line", function()
+  local root = h.repo({ "one", "two" })
+  local bufnr = h.open(root)
+  local count = vim.api.nvim_buf_line_count(bufnr)
+  local empty = h.row(bufnr, "")
+
+  -- `v$y` yanks the subject with the line break ending it.
+  vim.api.nvim_win_set_cursor(0, { h.row(bufnr, "two"), 0 })
+  vim.api.nvim_feedkeys(vim.keycode("v$y"), "x", false)
+  h.eq(vim.fn.getreginfo('"').regcontents, { "two", "" })
+
+  vim.api.nvim_win_set_cursor(0, { empty, 0 })
+  vim.api.nvim_feedkeys("p", "x", false)
+  h.eq(vim.api.nvim_buf_line_count(bufnr), count)
+  h.eq(vim.api.nvim_buf_get_lines(bufnr, empty - 1, empty, false), { "two" })
+
+  vim.api.nvim_win_set_cursor(0, { h.row(bufnr, "one"), 2 })
+  vim.fn.setreg('"', { "a", "b" }, "V")
+  vim.api.nvim_feedkeys("p", "x", false)
+  h.eq(vim.api.nvim_buf_line_count(bufnr), count)
+  h.eq(vim.api.nvim_get_current_line(), "onea b")
+
+  vim.cmd.write()
+  h.wait(function() return not vim.bo[bufnr].modified end, "the log is saved")
+  h.eq(h.query(root, "@", "description.first_line()"), { "two" })
+  h.eq(h.query(root, "@--", "description.first_line()"), { "onea b" })
+end)
+
 test("the log opens for the workspace of the window a float is on", function()
   local root = h.repo({ "one" })
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do

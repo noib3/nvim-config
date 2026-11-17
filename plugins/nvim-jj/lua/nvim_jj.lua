@@ -1539,6 +1539,35 @@ local read_remotes = function(bufnr)
   end)
 end
 
+--- Puts a register into the cursor's line of a log buffer without adding
+--- lines. A charwise or linewise register's lines are joined by spaces,
+--- leaving out the line break that ends a register yanked up to the end of
+--- a line. The pad of a change without a subject is replaced. A blockwise
+--- or single-line register is put by the keys themselves.
+---@param bufnr integer
+---@param keys string The keys putting the register, e.g. "p".
+---@param after boolean Whether the text goes after the cursor.
+---@param follow boolean Whether the cursor moves just past the text.
+local paste_inline = function(bufnr, keys, after, follow)
+  local register, count = vim.v.register, vim.v.count1
+  local info = vim.fn.getreginfo(register)
+  local lines = vim.deepcopy(info.regcontents or {})
+  local charwise, linewise = info.regtype == "v", info.regtype == "V"
+  if not (linewise or charwise and #lines > 1) then
+    vim.cmd.normal({ ('"%s%d%s'):format(register, count, keys), bang = true })
+    return
+  end
+  if charwise and lines[#lines] == "" then lines[#lines] = nil end
+
+  local line = vim.fn.line(".")
+  local text = vim.api.nvim_buf_get_lines(bufnr, line - 1, line, false)[1]
+  if text == pad then
+    vim.api.nvim_buf_set_text(bufnr, line - 1, 0, line - 1, #pad, { "" })
+  end
+  local joined = table.concat(lines, " ")
+  vim.api.nvim_put({ joined:rep(count) }, "c", after, follow)
+end
+
 --- Draws the log of the workspace a buffer is named after, with the cursor
 --- on the working-copy commit.
 ---@param bufnr integer
@@ -1573,6 +1602,19 @@ local load = function(bufnr)
   end
   for _, keys in ipairs({ "J", "gJ" }) do
     vim.keymap.set({ "n", "x" }, keys, "<Nop>", { buffer = bufnr })
+  end
+  for keys, put in pairs({
+    p = { after = true, follow = false },
+    P = { after = false, follow = false },
+    gp = { after = true, follow = true },
+    gP = { after = false, follow = true },
+  }) do
+    vim.keymap.set(
+      "n",
+      keys,
+      function() paste_inline(bufnr, keys, put.after, put.follow) end,
+      { buffer = bufnr }
+    )
   end
 
   -- `<Tab><Right>` views the change in a split right of the log, and
