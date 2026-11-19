@@ -727,6 +727,9 @@ end
 ---@return boolean binary
 ---@return boolean eol
 local read_lines = function(path)
+  local target = uv.fs_readlink(path)
+  if target then return split_lines(target), false, false end
+
   local bufnr = buffer_of(path)
   if bufnr then return buffer_lines(bufnr), false, vim.bo[bufnr].eol end
 
@@ -734,6 +737,7 @@ local read_lines = function(path)
   if not file then return nil, false, true end
   local text = file:read("*a")
   file:close()
+  if not text then return nil, false, true end
   return split_lines(text),
     text:find("\0", 1, true) ~= nil,
     ends_with_newline(text)

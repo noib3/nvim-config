@@ -94,6 +94,8 @@ local copy_sides = 'cp -R "$1" "$3/left" && cp -R "$2" "$3/right"'
 ---@param path string
 ---@return string?
 local read_file = function(path)
+  local target = uv.fs_readlink(path)
+  if target then return target end
   local file = io.open(path, "rb")
   if not file then return end
   local text = file:read("*a")
