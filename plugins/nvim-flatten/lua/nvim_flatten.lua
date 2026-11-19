@@ -17,10 +17,27 @@ local prepend_path = function(dir)
   vim.env.PATH = dir .. ":" .. (vim.env.PATH or "")
 end
 
-vim.env.NVIM_FLATTEN_REAL_NVIM = vim.fn.exepath(vim.v.progpath)
-if vim.env.NVIM_FLATTEN_REAL_NVIM == "" then
-  vim.env.NVIM_FLATTEN_REAL_NVIM = vim.v.progpath
+local own_nvim = vim.uv.fs_realpath(bin_dir .. "/nvim")
+
+--- Returns the full path of the given executable, or nil if the executable
+--- doesn't exist or is the plugin's own `nvim` script.
+---@param name string?
+---@return string?
+local real_nvim_path = function(name)
+  if not name or name == "" then return nil end
+  local path = vim.fn.exepath(name)
+  if path == "" or vim.uv.fs_realpath(path) == own_nvim then return nil end
+  return path
 end
+
+-- A wrapper that starts Neovim with extra arguments (like `-u init.lua`)
+-- usually keeps its own path in `argv[0]`, while `v:progpath` is the binary it
+-- wraps.
+vim.env.NVIM_FLATTEN_REAL_NVIM = real_nvim_path(vim.env.NVIM_FLATTEN_REAL_NVIM)
+  or real_nvim_path(vim.v.argv[1])
+  or real_nvim_path(vim.v.progpath)
+  or vim.v.progpath
+
 prepend_path(bin_dir)
 
 local normalize = function(path)

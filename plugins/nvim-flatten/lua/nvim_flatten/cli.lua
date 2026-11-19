@@ -67,12 +67,14 @@ local done = function()
 end
 
 vim.schedule(function()
-  local ok, err = pcall(require("nvim_flatten").launch, {
-    filepaths = filepaths,
-    commands = commands,
-    cwd = cwd,
-    on_done = done,
-  })
+  local ok, err = pcall(function()
+    require("nvim_flatten").launch({
+      filepaths = filepaths,
+      commands = commands,
+      cwd = cwd,
+      on_done = done,
+    })
+  end)
 
   if not ok then
     vim.notify(
