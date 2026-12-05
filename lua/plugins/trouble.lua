@@ -52,6 +52,19 @@ Main._find = function()
   end
 end
 
+-- trouble previews the item under the list's cursor 100ms after the cursor
+-- moves, even if the list was left or closed in the meantime. The preview's
+-- float then stays over the main window until another list closes it. This
+-- only previews items from the focused list.
+local Preview = require("trouble.view.preview")
+local open_preview = Preview.open
+---@diagnostic disable-next-line: duplicate-set-field
+Preview.open = function(view, item, opts)
+  local list_win = view.win.win
+  if not list_win or list_win ~= vim.api.nvim_get_current_win() then return end
+  return open_preview(view, item, opts)
+end
+
 -- Without a main window, trouble jumps to an item in the list's own window and
 -- opens the list again in a new one. The old window keeps the list's variable,
 -- which makes trouble and the list's plugins take it for a list.
