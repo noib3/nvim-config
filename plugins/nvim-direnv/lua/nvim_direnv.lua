@@ -253,7 +253,7 @@ local system = function(cmd, opts, on_exit)
   local state = state_for_path(vim.fs.abspath(opts.cwd))
   if not state then return original_system(cmd, opts, on_exit) end
 
-  if not state.env and not vim.in_fast_event() then
+  if not state.env and not state.fallback_env and not vim.in_fast_event() then
     vim.wait(first_load_timeout_ms, function() return state.env ~= nil end, 10)
   end
 
