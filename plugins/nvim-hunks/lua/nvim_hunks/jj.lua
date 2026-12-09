@@ -22,7 +22,13 @@ end
 local run = function(root, args, on_exit)
   local cmd = { "jj", "--color", "never", "--no-pager" }
   vim.list_extend(cmd, args)
-  vim.system(cmd, { cwd = root, text = true }, on_exit)
+  local ok, err = pcall(vim.system, cmd, { cwd = root, text = true }, on_exit)
+  if ok then return end
+  -- A command that can't start, e.g. for lack of file descriptors, fails like
+  -- one exiting with an error.
+  vim.schedule(
+    function() on_exit({ code = -1, signal = 0, stderr = tostring(err) }) end
+  )
 end
 
 --- Returns the root of the jj workspace containing the given path.
@@ -103,16 +109,45 @@ local read_file = function(path)
   return text
 end
 
---- Reads a file's contents in the working-copy commit's parents, merged like
---- `jj diff` merges them, without snapshotting the working copy. The callback
---- gets no text and no error when the file doesn't exist in the parents.
+--- Reads files' contents at a revision one at a time, without snapshotting
+--- the working copy. The texts are added to the given ones, keyed by path,
+--- and miss the files that don't exist at that revision.
 ---@param root string
----@param path string The file's path relative to the root.
----@param on_done fun(err?: string, text?: string)
-M.parent_file = function(root, path, on_done)
-  local dir = assert(
-    uv.fs_mkdtemp(vim.fs.joinpath(assert(uv.os_tmpdir()), "nvim-hunks-XXXXXX"))
-  )
+---@param rev string
+---@param paths string[] The files' paths relative to the root.
+---@param texts table<string, string>
+---@param on_done fun(err?: string, texts?: table<string, string>)
+local files_at = function(root, rev, paths, texts, on_done)
+  local idx = 0
+  ---@type fun()
+  local next_file
+  next_file = function()
+    idx = idx + 1
+    local path = paths[idx]
+    if not path then return on_done(nil, texts) end
+    file_at(root, rev, path, function(err, text)
+      if err then return on_done(err) end
+      texts[path] = text
+      next_file()
+    end)
+  end
+  next_file()
+end
+
+--- Reads files' contents in the working-copy commit's parents, merged like
+--- `jj diff` merges them, without snapshotting the working copy. The texts
+--- are keyed by path, and miss the files that don't exist in the parents.
+---@param root string
+---@param paths string[] The files' paths relative to the root.
+---@param on_done fun(err?: string, texts?: table<string, string>)
+M.parent_files = function(root, paths, on_done)
+  local tmpdir = uv.os_tmpdir() or "/tmp"
+  local dir, mkdtemp_err =
+    uv.fs_mkdtemp(vim.fs.joinpath(tmpdir, "nvim-hunks-XXXXXX"))
+  if not dir then
+    local err = "Couldn't create a temporary directory: " .. mkdtemp_err
+    return vim.schedule(function() on_done(err) end)
+  end
   local diff_args = vim
     .iter({ copy_sides, "sh", "$left", "$right", dir })
     :map(toml_string)
@@ -134,18 +169,41 @@ M.parent_file = function(root, path, on_done)
       table.concat(diff_args, ", ")
     ),
     "--",
-    root_file(path),
   }
+  for _, path in ipairs(paths) do
+    args[#args + 1] = root_file(path)
+  end
 
   run(root, args, function(result)
-    local left = read_file(vim.fs.joinpath(dir, "left", path))
-    local right = uv.fs_stat(vim.fs.joinpath(dir, "right", path))
+    ---@type table<string, string>
+    local texts = {}
+    ---@type string[]
+    local unchanged = {}
+    for _, path in ipairs(paths) do
+      local left = read_file(vim.fs.joinpath(dir, "left", path))
+      if left then
+        texts[path] = left
+      elseif not uv.fs_stat(vim.fs.joinpath(dir, "right", path)) then
+        unchanged[#unchanged + 1] = path
+      end
+    end
     vim.fs.rm(dir, { recursive = true, force = true })
     if result.code ~= 0 then return on_done(vim.trim(result.stderr or "")) end
-    if left then return on_done(nil, left) end
-    if right then return on_done() end
     -- A file the working-copy commit doesn't change is the same in it.
-    file_at(root, "@", path, on_done)
+    files_at(root, "@", unchanged, texts, on_done)
+  end)
+end
+
+--- Reads a file's contents in the working-copy commit's parents, merged like
+--- `jj diff` merges them, without snapshotting the working copy. The callback
+--- gets no text and no error when the file doesn't exist in the parents.
+---@param root string
+---@param path string The file's path relative to the root.
+---@param on_done fun(err?: string, text?: string)
+M.parent_file = function(root, path, on_done)
+  M.parent_files(root, { path }, function(err, texts)
+    if err then return on_done(err) end
+    on_done(nil, assert(texts)[path])
   end)
 end
 

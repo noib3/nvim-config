@@ -887,85 +887,91 @@ end
 ---@param root string
 ---@param on_done fun(files: nvim_hunks.File[])
 local workspace_files = function(root, on_done)
-  jj.changed_files(root, function(err, changed)
-    if err then
-      vim.schedule(function()
-        notify_error(err)
-        on_done({})
-      end)
-      return
-    end
+  ---@param err string
+  local fail = function(err)
+    notify_error(err)
+    on_done({})
+  end
 
-    changed = assert(changed)
+  ---@param changed nvim_hunks.ChangedFile[]
+  ---@param base_text_of fun(source: string): string
+  local compute = function(changed, base_text_of)
     ---@type nvim_hunks.File[]
     local files = {}
-    local pending = #changed
-    if pending == 0 then
-      vim.schedule(function() on_done({}) end)
-      return
-    end
-
-    for idx, change in ipairs(changed) do
+    for _, change in ipairs(changed) do
       local status = change.status
+      local base_text = (status == "added" or status == "copied") and ""
+        or base_text_of(change.source)
       ---@type nvim_hunks.File
       local file = {
         root = root,
         path = status == "removed" and change.source or change.target,
         old_path = status == "renamed" and change.source or nil,
         status = status,
-        base_lines = {},
-        base_eol = true,
+        base_lines = split_lines(base_text),
+        base_eol = ends_with_newline(base_text),
         lines = {},
         eol = true,
         hunks = {},
-        binary = false,
+        binary = base_text:find("\0", 1, true) ~= nil,
       }
-      files[idx] = file
+      if status ~= "removed" then
+        local lines, binary, eol = read_lines(vim.fs.joinpath(root, file.path))
+        file.lines = lines or {}
+        file.eol = eol
+        file.binary = file.binary or binary
+      end
+      if not file.binary then
+        file.hunks = diff.compute(file.base_lines, file.lines)
+      end
+      if repos[root] then
+        listed_files[root] = listed_files[root] or {}
+        listed_files[root][file.path] = file
+      end
+      files[#files + 1] = file
+    end
+    on_done(files)
+  end
 
-      ---@param base_text string
-      local compute = vim.schedule_wrap(function(base_text)
-        file.base_lines = split_lines(base_text)
-        file.base_eol = ends_with_newline(base_text)
-        file.binary = base_text:find("\0", 1, true) ~= nil
-        if status ~= "removed" then
-          local lines, binary, eol =
-            read_lines(vim.fs.joinpath(root, file.path))
-          file.lines = lines or {}
-          file.eol = eol
-          file.binary = file.binary or binary
-        end
-        if not file.binary then
-          file.hunks = diff.compute(file.base_lines, file.lines)
-        end
-        if repos[root] then
-          listed_files[root] = listed_files[root] or {}
-          listed_files[root][file.path] = file
-        end
-
-        pending = pending - 1
-        if pending == 0 then on_done(files) end
-      end)
+  jj.changed_files(root, function(changed_err, changed)
+    vim.schedule(function()
+      if changed_err then return fail(changed_err) end
+      changed = assert(changed)
 
       -- The caches are only dropped after the jj operations of watched repos.
-      local is_watched = repos[root] ~= nil
-      local cached = is_watched
-        and base_texts[root]
-        and base_texts[root][change.source]
-      if status == "added" or status == "copied" then
-        compute("")
-      elseif cached then
-        compute(cached)
-      else
-        jj.parent_file(root, change.source, function(_, text)
-          vim.schedule(function()
-            if not repos[root] then return end
-            base_texts[root] = base_texts[root] or {}
-            base_texts[root][change.source] = text or ""
-          end)
-          compute(text or "")
-        end)
+      local cached = repos[root] and base_texts[root] or {}
+      ---@type string[]
+      local uncached = {}
+      for _, change in ipairs(changed) do
+        if
+          change.status ~= "added"
+          and change.status ~= "copied"
+          and not cached[change.source]
+        then
+          uncached[#uncached + 1] = change.source
+        end
       end
-    end
+      if #uncached == 0 then
+        return compute(changed, function(source) return cached[source] end)
+      end
+
+      jj.parent_files(root, uncached, function(err, texts)
+        vim.schedule(function()
+          if err then return fail(err) end
+          texts = assert(texts)
+          if repos[root] then
+            base_texts[root] = base_texts[root] or {}
+            for _, source in ipairs(uncached) do
+              base_texts[root][source] = texts[source] or ""
+            end
+          end
+          compute(
+            changed,
+            function(source) return texts[source] or cached[source] or "" end
+          )
+        end)
+      end)
+    end)
   end)
 end
 
