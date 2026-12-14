@@ -64,33 +64,21 @@ M.op_heads_dir = function(root)
   return vim.fs.joinpath(repo, "op_heads", "heads")
 end
 
---- Reads a file's contents at a revision, without snapshotting the working
---- copy. The callback gets no text and no error when the file doesn't exist
---- at that revision.
+--- Returns the sorted IDs of the current op heads of the repo backing the
+--- given workspace, joined by spaces.
 ---@param root string
----@param rev string
----@param path string The file's path relative to the root.
----@param on_done fun(err?: string, text?: string)
-local file_at = function(root, rev, path, on_done)
-  local args = {
-    "--ignore-working-copy",
-    "file",
-    "show",
-    "--revision",
-    rev,
-    "--",
-    root_file(path),
-  }
-
-  run(root, args, function(result)
-    if result.code == 0 then
-      on_done(nil, result.stdout or "")
-    elseif (result.stderr or ""):find("No such path", 1, true) then
-      on_done()
-    else
-      on_done(vim.trim(result.stderr or ""))
-    end
-  end)
+---@return string
+M.op_heads = function(root)
+  ---@type string[]
+  local ids = {}
+  local handle = uv.fs_scandir(M.op_heads_dir(root))
+  while handle do
+    local name = uv.fs_scandir_next(handle)
+    if not name then break end
+    ids[#ids + 1] = name
+  end
+  table.sort(ids)
+  return table.concat(ids, " ")
 end
 
 --- The shell script copying the two sides of a diff, `$1` and `$2`, into the
@@ -109,38 +97,19 @@ local read_file = function(path)
   return text
 end
 
---- Reads files' contents at a revision one at a time, without snapshotting
---- the working copy. The texts are added to the given ones, keyed by path,
---- and miss the files that don't exist at that revision.
----@param root string
----@param rev string
----@param paths string[] The files' paths relative to the root.
----@param texts table<string, string>
----@param on_done fun(err?: string, texts?: table<string, string>)
-local files_at = function(root, rev, paths, texts, on_done)
-  local idx = 0
-  ---@type fun()
-  local next_file
-  next_file = function()
-    idx = idx + 1
-    local path = paths[idx]
-    if not path then return on_done(nil, texts) end
-    file_at(root, rev, path, function(err, text)
-      if err then return on_done(err) end
-      texts[path] = text
-      next_file()
-    end)
-  end
-  next_file()
-end
+---@class nvim_hunks.Sides
+---@field left table<string, string> The texts of the files on the left side, keyed by path.
+---@field right table<string, true?> The paths of the files on the right side.
 
---- Reads files' contents in the working-copy commit's parents, merged like
---- `jj diff` merges them, without snapshotting the working copy. The texts
---- are keyed by path, and miss the files that don't exist in the parents.
+--- Diffs files without snapshotting the working copy, and returns the texts
+--- on the diff's left side and the paths on its right side. A diff tool only
+--- gets the files that differ, so the files on neither side are the ones the
+--- diff doesn't change.
 ---@param root string
+---@param revisions string[] The arguments of `jj diff` picking the diffed revisions.
 ---@param paths string[] The files' paths relative to the root.
----@param on_done fun(err?: string, texts?: table<string, string>)
-M.parent_files = function(root, paths, on_done)
+---@param on_done fun(err?: string, sides?: nvim_hunks.Sides)
+local diff_sides = function(root, revisions, paths, on_done)
   local tmpdir = uv.os_tmpdir() or "/tmp"
   local dir, mkdtemp_err =
     uv.fs_mkdtemp(vim.fs.joinpath(tmpdir, "nvim-hunks-XXXXXX"))
@@ -153,13 +122,9 @@ M.parent_files = function(root, paths, on_done)
     :map(toml_string)
     :totable()
 
-  -- A diff tool only gets the files that differ, with their contents in the
-  -- parents on the left.
-  local args = {
-    "--ignore-working-copy",
-    "diff",
-    "--revisions",
-    "@",
+  local args = { "--ignore-working-copy", "diff" }
+  vim.list_extend(args, revisions)
+  vim.list_extend(args, {
     "--tool",
     "nvim-hunks",
     "--config",
@@ -169,28 +134,54 @@ M.parent_files = function(root, paths, on_done)
       table.concat(diff_args, ", ")
     ),
     "--",
-  }
+  })
   for _, path in ipairs(paths) do
     args[#args + 1] = root_file(path)
   end
 
   run(root, args, function(result)
-    ---@type table<string, string>
-    local texts = {}
-    ---@type string[]
-    local unchanged = {}
+    ---@type nvim_hunks.Sides
+    local sides = { left = {}, right = {} }
     for _, path in ipairs(paths) do
-      local left = read_file(vim.fs.joinpath(dir, "left", path))
-      if left then
-        texts[path] = left
-      elseif not uv.fs_stat(vim.fs.joinpath(dir, "right", path)) then
-        unchanged[#unchanged + 1] = path
+      sides.left[path] = read_file(vim.fs.joinpath(dir, "left", path))
+      if uv.fs_lstat(vim.fs.joinpath(dir, "right", path)) then
+        sides.right[path] = true
       end
     end
     vim.fs.rm(dir, { recursive = true, force = true })
     if result.code ~= 0 then return on_done(vim.trim(result.stderr or "")) end
-    -- A file the working-copy commit doesn't change is the same in it.
-    files_at(root, "@", unchanged, texts, on_done)
+    on_done(nil, sides)
+  end)
+end
+
+--- Reads files' contents in the working-copy commit's parents, merged like
+--- `jj diff` merges them, without snapshotting the working copy. The texts
+--- are keyed by path, and miss the files that don't exist in the parents.
+---@param root string
+---@param paths string[] The files' paths relative to the root.
+---@param on_done fun(err?: string, texts?: table<string, string>)
+M.parent_files = function(root, paths, on_done)
+  diff_sides(root, { "--revisions", "@" }, paths, function(err, sides)
+    if err then return on_done(err) end
+    sides = assert(sides)
+    local texts = sides.left
+    local unchanged = vim.tbl_filter(
+      function(path) return not texts[path] and not sides.right[path] end,
+      paths
+    )
+    if #unchanged == 0 then return on_done(nil, texts) end
+
+    -- A file the working-copy commit doesn't change is the same in it. The
+    -- root commit has no files, so the diff from the working-copy commit to
+    -- it has all of the working-copy commit's files on the left.
+    local revisions = { "--from", "@", "--to", "root()" }
+    diff_sides(root, revisions, unchanged, function(at_err, at_sides)
+      if at_err then return on_done(at_err) end
+      for path, text in pairs(assert(at_sides).left) do
+        texts[path] = text
+      end
+      on_done(nil, texts)
+    end)
   end)
 end
 

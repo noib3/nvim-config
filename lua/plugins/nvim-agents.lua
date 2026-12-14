@@ -23,10 +23,11 @@ local max_mentioned_sessions = 10
 ---@param paths string[] Absolute paths.
 ---@return { session: nvim_agents.Session, label: string }[]
 local labeled_sessions = function(paths)
-  local matches = vim.tbl_filter(
-    function(match) return match.session.running end,
-    agents.sessions({ paths = paths, agent = "claude" })
-  )
+  -- A fork from a directory that was renamed or deleted fails.
+  local matches = vim.tbl_filter(function(match)
+    local cwd = match.session.cwd
+    return match.session.running and (not cwd or vim.fn.isdirectory(cwd) == 1)
+  end, agents.sessions({ paths = paths, agent = "claude" }))
   local labeled, counts = {}, {}
   for index = 1, math.min(#matches, max_mentioned_sessions) do
     local session = assert(matches[index]).session

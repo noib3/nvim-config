@@ -66,22 +66,26 @@ end
 M.resolve = function(root, revset, on_done)
   local template =
     'change_id ++ "\\t" ++ change_id.shortest(8) ++ " " ++ description.first_line() ++ "\\n"'
-  run(
-    root,
-    { "log", "--no-graph", "-r", revset, "-T", template },
-    function(result)
-      if result.code ~= 0 then return on_done(error_of(result)) end
-      local changes = {}
-      for line in vim.gsplit(result.stdout or "", "\n", { trimempty = true }) do
-        local change_id, label = line:match("^(%S+)\t(.*)$")
-        if change_id and label then
-          changes[#changes + 1] =
-            { change_id = change_id, label = vim.trim(label) }
-        end
+  run(root, {
+    "--ignore-working-copy",
+    "log",
+    "--no-graph",
+    "-r",
+    revset,
+    "-T",
+    template,
+  }, function(result)
+    if result.code ~= 0 then return on_done(error_of(result)) end
+    local changes = {}
+    for line in vim.gsplit(result.stdout or "", "\n", { trimempty = true }) do
+      local change_id, label = line:match("^(%S+)\t(.*)$")
+      if change_id and label then
+        changes[#changes + 1] =
+          { change_id = change_id, label = vim.trim(label) }
       end
-      on_done(nil, changes)
     end
-  )
+    on_done(nil, changes)
+  end)
 end
 
 --- Calls back with the change ID of the workspace's working-copy commit.

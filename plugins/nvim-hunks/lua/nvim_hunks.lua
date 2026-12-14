@@ -39,6 +39,7 @@ local config = {
 
 ---@class nvim_hunks.Repo
 ---@field root string The root of the jj workspace.
+---@field op_heads string The repo's op heads when it was last loaded, as returned by `jj.op_heads()`.
 ---@field timer? uv.uv_timer_t
 ---@field watcher? uv.uv_fs_event_t
 
@@ -245,17 +246,44 @@ local set_base = function(bufnr, state, base_lines, base_eol)
   update(bufnr)
 end
 
----@param bufnr integer
-local load_base = function(bufnr)
-  local state = buffers[bufnr]
-  if not state or not state.repo then return end
+---@class nvim_hunks.BaseLoad
+---@field bufnr integer
+---@field state nvim_hunks.Buffer
+---@field request integer The buffer's number of base loads when this one started.
+---@field source? string The file's path in the base if it was renamed since.
 
-  state.request = state.request + 1
-  local request = state.request
+--- Loads the bases of buffers of a repo's files, with the same jj commands
+--- for all of them.
+---@param repo nvim_hunks.Repo
+---@param bufnrs integer[]
+local load_bases = function(repo, bufnrs)
+  local root = repo.root
 
+  ---@type nvim_hunks.BaseLoad[]
+  local loads = {}
+  for _, bufnr in ipairs(bufnrs) do
+    local state = buffers[bufnr]
+    if state and state.repo == repo then
+      state.request = state.request + 1
+      state.old_path = nil
+      -- A listed file's base is already loaded.
+      local listed = listed_files[root] and listed_files[root][state.path]
+      if listed then
+        state.old_path = listed.old_path
+        set_base(bufnr, state, listed.base_lines, listed.base_eol)
+      else
+        loads[#loads + 1] =
+          { bufnr = bufnr, state = state, request = state.request }
+      end
+    end
+  end
+  if #loads == 0 then return end
+
+  ---@param load nvim_hunks.BaseLoad
   ---@return boolean
-  local is_current = function()
-    return buffers[bufnr] == state and state.request == request
+  local is_current = function(load)
+    return buffers[load.bufnr] == load.state
+      and load.state.request == load.request
   end
 
   ---@param err string
@@ -263,65 +291,95 @@ local load_base = function(bufnr)
     vim.notify(err, vim.log.levels.WARN, { title = "nvim-hunks" })
   end
 
-  local root = state.repo.root
-  state.old_path = nil
-
-  -- A listed file's base is already loaded.
-  local listed = listed_files[root] and listed_files[root][state.path]
-  if listed then
-    state.old_path = listed.old_path
-    return set_base(bufnr, state, listed.base_lines, listed.base_eol)
+  ---@param load nvim_hunks.BaseLoad
+  ---@param text string
+  local set_text = function(load, text)
+    set_base(load.bufnr, load.state, split_lines(text), ends_with_newline(text))
   end
 
-  ---@param source string
-  local load_renamed = function(source)
-    jj.parent_file(root, source, function(err, text)
+  ---@param renamed nvim_hunks.BaseLoad[]
+  local load_renamed = function(renamed)
+    local sources = vim.tbl_map(function(load) return load.source end, renamed)
+    jj.parent_files(root, sources, function(err, texts)
       vim.schedule(function()
-        if not is_current() then return end
-        if err or not text then return notify(err or "Missing " .. source) end
-        state.old_path = source
-        set_base(bufnr, state, split_lines(text), ends_with_newline(text))
+        renamed = vim.tbl_filter(is_current, renamed)
+        if #renamed == 0 then return end
+        if err then return notify(err) end
+        for _, load in ipairs(renamed) do
+          local text = assert(texts)[load.source]
+          if text then
+            load.state.old_path = load.source
+            set_text(load, text)
+          else
+            notify("Missing " .. load.source)
+          end
+        end
       end)
     end)
   end
 
-  jj.parent_file(root, state.path, function(err, text)
-    vim.schedule(function()
-      if not is_current() then return end
+  -- A file missing from the base was either renamed, added or copied since,
+  -- or isn't tracked at all.
+  ---@param missing nvim_hunks.BaseLoad[]
+  local load_missing = function(missing)
+    jj.changed_files(root, function(files_err, files)
+      vim.schedule(function()
+        missing = vim.tbl_filter(is_current, missing)
+        if #missing == 0 then return end
+        if files_err then return notify(files_err) end
+        ---@type table<string, nvim_hunks.ChangedFile>
+        local by_target = {}
+        for _, file in ipairs(assert(files)) do
+          by_target[file.target] = file
+        end
+        ---@type nvim_hunks.BaseLoad[]
+        local renamed = {}
+        for _, load in ipairs(missing) do
+          local file = by_target[load.state.path]
+          if file and file.status == "renamed" then
+            load.source = file.source
+            renamed[#renamed + 1] = load
+          else
+            set_base(load.bufnr, load.state, file and {} or nil)
+          end
+        end
+        if #renamed > 0 then load_renamed(renamed) end
+      end)
+    end)
+  end
 
-      if err then
-        notify(err)
-      elseif text then
-        set_base(bufnr, state, split_lines(text), ends_with_newline(text))
-      else
-        -- A file missing from the base was either renamed, added or copied
-        -- since, or isn't tracked at all.
-        jj.changed_files(root, function(files_err, files)
-          vim.schedule(function()
-            if not is_current() then return end
-            if files_err then return notify(files_err) end
-            local file = vim.iter(assert(files)):find(
-              function(file) return file.target == state.path end
-            )
-            if file and file.status == "renamed" then
-              load_renamed(file.source)
-            else
-              set_base(bufnr, state, file and {} or nil)
-            end
-          end)
-        end)
+  local paths = vim.tbl_map(function(load) return load.state.path end, loads)
+  jj.parent_files(root, paths, function(err, texts)
+    vim.schedule(function()
+      loads = vim.tbl_filter(is_current, loads)
+      if #loads == 0 then return end
+      if err then return notify(err) end
+      ---@type nvim_hunks.BaseLoad[]
+      local missing = {}
+      for _, load in ipairs(loads) do
+        local text = assert(texts)[load.state.path]
+        if text then
+          set_text(load, text)
+        else
+          missing[#missing + 1] = load
+        end
       end
+      if #missing > 0 then load_missing(missing) end
     end)
   end)
 end
 
 ---@param repo nvim_hunks.Repo
 local reload_repo = function(repo)
+  repo.op_heads = jj.op_heads(repo.root)
   base_texts[repo.root] = nil
   listed_files[repo.root] = nil
+  ---@type integer[]
+  local bufnrs = {}
   for bufnr, state in pairs(buffers) do
-    if state.repo == repo then load_base(bufnr) end
+    if state.repo == repo then bufnrs[#bufnrs + 1] = bufnr end
   end
+  load_bases(repo, bufnrs)
   if listed_roots[repo.root] then fire(files_changed_event) end
 end
 
@@ -331,7 +389,7 @@ local repo_for = function(root)
   local repo = repos[root]
   if repo then return repo end
 
-  repo = { root = root }
+  repo = { root = root, op_heads = jj.op_heads(root) }
   repos[root] = repo
   -- What was cached while the repo wasn't watched may predate its last jj
   -- operations.
@@ -345,7 +403,11 @@ local repo_for = function(root)
       op_debounce_ms,
       0,
       vim.schedule_wrap(function()
-        if repos[root] == repo then reload_repo(repo) end
+        -- A repo already reloaded at its current op heads, e.g. right after
+        -- a jj operation started here, is up to date.
+        if repos[root] == repo and jj.op_heads(root) ~= repo.op_heads then
+          reload_repo(repo)
+        end
       end)
     )
   end)
@@ -440,7 +502,7 @@ local attach = function(bufnr)
   })
 
   fire(attach_event, { buf = bufnr, float = false })
-  load_base(bufnr)
+  load_bases(state.repo, { bufnr })
 end
 
 ---@param message string
@@ -833,9 +895,9 @@ end
 ---@param file nvim_hunks.File
 ---@param selected_old table<integer, true?>
 ---@param selected_new table<integer, true?>
----@param into string
+---@param target string The revision's change ID.
 ---@param on_moved? fun()
-local move_lines = function(file, selected_old, selected_new, into, on_moved)
+local move_lines = function(file, selected_old, selected_new, target, on_moved)
   local lines, eol = apply(
     file.base_lines,
     file.lines,
@@ -852,34 +914,32 @@ local move_lines = function(file, selected_old, selected_new, into, on_moved)
     or ""
   local other_paths = file.old_path and { file.old_path } or {}
 
-  pick_revision(file.root, into, function(target)
-    check_base(file, function()
-      jj.squash_file(
-        file.root,
-        target,
-        file.path,
-        text,
-        other_paths,
-        function(squash_err)
-          vim.schedule(function()
-            if squash_err then return notify_error(squash_err) end
-            local moved_lines = vim.tbl_keys(selected_new)
-            table.sort(moved_lines)
-            fire(moved_event, {
-              root = file.root,
-              path = file.path,
-              into = target,
-              lines = moved_lines,
-            })
-            if on_moved then on_moved() end
-            -- Moving changes into a descendant takes them out of the files
-            -- on disk.
-            reload_files(file.root, { file.path, file.old_path or false })
-            reload_root(file.root)
-          end)
-        end
-      )
-    end)
+  check_base(file, function()
+    jj.squash_file(
+      file.root,
+      target,
+      file.path,
+      text,
+      other_paths,
+      function(squash_err)
+        vim.schedule(function()
+          if squash_err then return notify_error(squash_err) end
+          local moved_lines = vim.tbl_keys(selected_new)
+          table.sort(moved_lines)
+          fire(moved_event, {
+            root = file.root,
+            path = file.path,
+            into = target,
+            lines = moved_lines,
+          })
+          if on_moved then on_moved() end
+          -- Moving changes into a descendant takes them out of the files on
+          -- disk.
+          reload_files(file.root, { file.path, file.old_path or false })
+          reload_root(file.root)
+        end)
+      end
+    )
   end)
 end
 
@@ -1131,7 +1191,11 @@ M.move_hunk = function(file, hunk, into)
   for line = hunk.new_start, hunk.new_start + hunk.new_count - 1 do
     selected_new[line] = true
   end
-  move_lines(file, selected_old, selected_new, into)
+  pick_revision(
+    file.root,
+    into,
+    function(target) move_lines(file, selected_old, selected_new, target) end
+  )
 end
 
 ---@class nvim_hunks.HunkSelection
@@ -1672,26 +1736,24 @@ M.move = function(into)
     return true
   end
 
-  move_lines(
-    {
-      root = assert(state.repo).root,
-      path = state.path,
-      old_path = state.old_path,
-      status = state.old_path and "renamed" or "modified",
-      base_lines = state.base_lines,
-      base_eol = state.base_eol ~= false,
-      lines = buffer_lines(bufnr),
-      eol = vim.bo[bufnr].eol,
-      hunks = state.hunks,
-      binary = false,
-    },
-    selected_old,
-    selected_new,
-    into,
-    function()
+  ---@type nvim_hunks.File
+  local file = {
+    root = assert(state.repo).root,
+    path = state.path,
+    old_path = state.old_path,
+    status = state.old_path and "renamed" or "modified",
+    base_lines = state.base_lines,
+    base_eol = state.base_eol ~= false,
+    lines = buffer_lines(bufnr),
+    eol = vim.bo[bufnr].eol,
+    hunks = state.hunks,
+    binary = false,
+  }
+  pick_revision(file.root, into, function(target)
+    move_lines(file, selected_old, selected_new, target, function()
       if current_float then float.close(win) end
-    end
-  )
+    end)
+  end)
 
   return true
 end

@@ -152,6 +152,7 @@ trouble.setup({
     },
     hunks = {
       center = true,
+      max_items = false,
       keys = {
         ["<cr>"] = fold_or_jump,
         ["+"] = move_to("@+"),

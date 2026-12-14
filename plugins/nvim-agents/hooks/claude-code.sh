@@ -92,10 +92,11 @@ if [ "$event" = PreToolUse ]; then
   exit 0
 fi
 
-line=$(jq -c --arg nvim "${NVIM:-}" '
+line=$(jq -c --arg nvim "${NVIM:-}" --arg project "${CLAUDE_PROJECT_DIR:-}" '
   (.tool_input.file_path // .tool_input.notebook_path // .tool_input.path) as $path
   | if .hook_event_name == "SessionStart" then
-      { event: "start", cwd: .cwd } + (if $nvim != "" then { nvim: $nvim } else {} end)
+      { event: "start", cwd: (if $project != "" then $project else .cwd end) }
+      + (if $nvim != "" then { nvim: $nvim } else {} end)
     elif .hook_event_name == "SessionEnd" then
       { event: "end" }
     elif .hook_event_name == "PostToolUse" and ($path | type) == "string" then
