@@ -1,0 +1,68 @@
+--- a/lua/trouble/view/init.lua
++++ b/lua/trouble/view/init.lua
+@@ -617,6 +617,12 @@
+   if restore_loc then
+     loc = restore_loc
+   end
++  local mode = vim.api.nvim_get_mode().mode:sub(1, 1)
++  local is_visual = mode == "v" or mode == "V" or mode == "\22"
++  local start_loc = is_visual
++      and vim.api.nvim_get_current_win() == self.win.win
++      and self:at({ vim.fn.line("v"), 0 })
++    or nil
+ 
+   -- render sections
+   self.renderer:clear()
+@@ -661,33 +667,30 @@
+     return
+   end
+ 
+-  -- when window is at top, dont move cursor
+-  if not restore_loc and view.topline == 1 then
+-    return
+-  end
+-
+-  -- fast exit when cursor is already on the right item
+-  local new_loc = self:at()
+-  if new_loc.node and loc.node and new_loc.node.id == loc.node.id then
+-    return
+-  end
+-
+-  -- Move cursor to the same item
+-  local cursor = vim.api.nvim_win_get_cursor(self.win.win)
+-  local item_row ---@type number?
+-  if loc.node then
++  -- The cursor and the Visual selection's start stay on their items, even
++  -- when rows are added above them.
++  ---@param node? trouble.Node
++  ---@return number?
++  local row_of = function(node)
++    if not node then
++      return
++    end
+     for row, l in pairs(self.renderer._locations) do
+-      if loc.node:is(l.node) then
+-        item_row = row
+-        break
++      if node:is(l.node) then
++        return row
+       end
+     end
+   end
+-
+-  -- Move cursor to the actual item when found
+-  if item_row and item_row ~= cursor[1] then
++  local cursor = vim.api.nvim_win_get_cursor(self.win.win)
++  local item_row = row_of(loc.node) or cursor[1]
++  local start_row = start_loc and row_of(start_loc.node)
++  if start_row and start_row ~= vim.fn.line("v") then
++    vim.cmd("normal! \27")
++    vim.api.nvim_win_set_cursor(self.win.win, { start_row, 0 })
++    vim.cmd("normal! " .. mode)
+     vim.api.nvim_win_set_cursor(self.win.win, { item_row, cursor[2] })
+-    return
++  elseif item_row ~= cursor[1] then
++    vim.api.nvim_win_set_cursor(self.win.win, { item_row, cursor[2] })
+   end
+ end
+ 

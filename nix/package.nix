@@ -123,7 +123,11 @@ let
     inputs.rustaceanvim
     inputs.tokyonight-nvim
     inputs.treesitter-modules-nvim
-    inputs.trouble-nvim
+    (pkgs.applyPatches {
+      name = "trouble-nvim";
+      src = inputs.trouble-nvim;
+      patches = [ ./patches/trouble-keep-cursor-on-item.patch ];
+    })
   ]
   ++ treeSitterParsers
   ++ treeSitterQueries;
