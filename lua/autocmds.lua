@@ -57,6 +57,14 @@ vim.api.nvim_create_autocmd("FileRenamed", {
   end,
 })
 
+vim.api.nvim_create_autocmd("FileChangedShell", {
+  group = create_augroup("noib3/ignore-deleted-files"),
+  desc = "Keeps buffers of deleted files without reporting E211",
+  callback = function()
+    vim.v.fcs_choice = vim.v.fcs_reason == "deleted" and "" or "ask"
+  end,
+})
+
 vim.api.nvim_create_autocmd("TermOpen", {
   group = create_augroup("noib3/setup-terminal"),
   desc = "Disables line numbers and enters insert mode in terminals",
@@ -116,7 +124,7 @@ vim.api.nvim_create_autocmd("TermClose", {
   end,
 })
 
-local local_hostname = vim.uv.os_gethostname():lower()
+local local_hostname = (vim.uv.os_gethostname() or ""):lower()
 
 ---@param sequence string
 ---@return string?
