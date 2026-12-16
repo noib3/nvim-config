@@ -159,7 +159,7 @@ end
 --- are keyed by path, and miss the files that don't exist in the parents.
 ---@param root string
 ---@param paths string[] The files' paths relative to the root.
----@param on_done fun(err?: string, texts?: table<string, string>)
+---@param on_done fun(err?: string, texts?: table<string, string?>)
 M.parent_files = function(root, paths, on_done)
   diff_sides(root, { "--revisions", "@" }, paths, function(err, sides)
     if err then return on_done(err) end

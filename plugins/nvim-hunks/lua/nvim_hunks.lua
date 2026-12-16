@@ -307,12 +307,13 @@ local load_bases = function(repo, bufnrs)
         if #renamed == 0 then return end
         if err then return notify(err) end
         for _, load in ipairs(renamed) do
-          local text = assert(texts)[load.source]
+          local source = assert(load.source)
+          local text = assert(texts)[source]
           if text then
-            load.state.old_path = load.source
+            load.state.old_path = source
             set_text(load, text)
           else
-            notify("Missing " .. load.source)
+            notify("Missing " .. source)
           end
         end
       end)
@@ -478,11 +479,12 @@ local attach = function(bufnr)
   local root = jj.root(path)
   if not root then return end
 
+  local repo = repo_for(root)
   ---@type nvim_hunks.Buffer
   local state = {
     hunks = {},
     path = assert(vim.fs.relpath(root, path)),
-    repo = repo_for(root),
+    repo = repo,
     request = 0,
   }
   buffers[bufnr] = state
@@ -503,7 +505,7 @@ local attach = function(bufnr)
   })
 
   fire(attach_event, { buf = bufnr, float = false })
-  load_bases(state.repo, { bufnr })
+  load_bases(repo, { bufnr })
 end
 
 ---@param message string
@@ -1013,7 +1015,10 @@ local workspace_files = function(root, on_done)
         end
       end
       if #uncached == 0 then
-        return compute(changed, function(source) return cached[source] end)
+        return compute(
+          changed,
+          function(source) return cached[source] or "" end
+        )
       end
 
       jj.parent_files(root, uncached, function(err, texts)
@@ -1499,8 +1504,6 @@ end
 
 --- Shows the deleted lines drawn above a buffer's first line in a window
 --- scrolled to the top.
----@param win integer
----@param hunks nvim_hunks.Hunk[] The hunks drawn on the window's buffer.
 M.show_top_deleted = show_top_deleted
 
 --- Reloads the buffers of files changed on disk, and refreshes the lists of

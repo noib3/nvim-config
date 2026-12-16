@@ -88,16 +88,6 @@ local message_of = function(err)
   return message
 end
 
----@param path string
----@return string?
-local read_file = function(path)
-  local file = io.open(path, "rb")
-  if not file then return end
-  local text = file:read("*a")
-  file:close()
-  return text
-end
-
 --- Returns the edits of a tool call: its diffs, or else its raw input's text
 --- replacement, with relative paths resolved against a directory.
 ---@param call nvim_agents.ToolCall

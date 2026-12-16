@@ -80,7 +80,7 @@ local edges = h.repo(
 ---@param line integer
 local open_edges = function(line)
   for _, win in ipairs(vim.api.nvim_list_wins()) do
-    if vim.api.nvim_win_get_config(win).relative ~= "" then
+    if vim.fn.win_gettype(win) == "popup" then
       vim.api.nvim_win_close(win, true)
     end
   end

@@ -681,8 +681,7 @@ end
 ---@param item trouble.Item
 ---@return string
 local row_key = function(item)
-  ---@type nvim_hunks.trouble.Entry
-  local entry = item.item
+  local entry = item.item --[[@as nvim_hunks.trouble.Entry]]
   if not entry.hunk then return item.filename end
   return ("%s:%d"):format(item.filename, entry.hunk.old_start)
 end
@@ -743,10 +742,11 @@ local restore_cursor = function(saved)
 
   local start = saved.start_key and rows[saved.start_key]
   local mode = vim.api.nvim_get_mode().mode:sub(1, 1)
-  local is_selecting = start
+  if
+    start
     and win == vim.api.nvim_get_current_win()
     and mode == saved.visual_mode
-  if is_selecting then
+  then
     vim.cmd("normal! \27")
     vim.api.nvim_win_set_cursor(win, { start, 0 })
     vim.cmd("normal! " .. mode)

@@ -206,7 +206,7 @@ load = function(state)
     return
   end
 
-  local base = state.env or uv.os_environ()
+  local base = (state.env or uv.os_environ()) --[[@as table<string, string>]]
   local export_env = vim.tbl_extend("force", base, {
     DIRENV_LOG_FORMAT = "",
     TERM = "dumb",

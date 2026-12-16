@@ -1551,7 +1551,7 @@ end
 local paste_inline = function(bufnr, keys, after, follow)
   local register, count = vim.v.register, vim.v.count1
   local info = vim.fn.getreginfo(register)
-  local lines = vim.deepcopy(info.regcontents or {})
+  local lines = vim.deepcopy(info.regcontents) or {}
   local charwise, linewise = info.regtype == "v", info.regtype == "V"
   if not (linewise or charwise and #lines > 1) then
     vim.cmd.normal({ ('"%s%d%s'):format(register, count, keys), bang = true })

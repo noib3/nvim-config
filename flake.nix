@@ -379,12 +379,13 @@
           plugins = pkgs.writeShellApplication {
             name = "test-neovim-plugins";
             runtimeInputs = [
+              pkgs.coreutils
               pkgs.git
               pkgs.jujutsu
             ];
             text = ''
               # The tests' repos and jj's config are kept out of the user's.
-              tmp=$(mktemp -d)
+              tmp=$(realpath "$(mktemp -d)")
               trap 'rm -rf "$tmp"' EXIT
               export HOME="$tmp" TMPDIR="$tmp"
               export JJ_USER=test JJ_EMAIL=test@example.com
