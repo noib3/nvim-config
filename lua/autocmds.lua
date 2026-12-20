@@ -7,10 +7,8 @@ local create_augroup = function(name)
   return vim.api.nvim_create_augroup(name, { clear = true })
 end
 
-local cli_files_group = create_augroup("noib3/open-cli-files-in-trouble")
-
 vim.api.nvim_create_autocmd("VimEnter", {
-  group = cli_files_group,
+  group = create_augroup("noib3/open-cli-files-in-trouble"),
   desc = "Opens additional CLI file arguments in Trouble",
   callback = function()
     local filepaths = vim.fn.argv()
